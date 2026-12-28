@@ -14,6 +14,8 @@ from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_core.documents import Document
 import psycopg2
 from psycopg2.extras import register_uuid
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 from pdfminer.high_level import extract_pages
 from pdfminer.layout import LTTextContainer
 
@@ -74,19 +76,22 @@ def process_and_insert_pdf(pdf_path: str, game_name: str, creator: str):
 
     embeddings = HuggingFaceEmbeddings(model_name=EMBED_MODEL)
 
-    # The game is committed only after its chunks, so a game never becomes available
-    # without rules. The chunks are committed separately: if committing the game
-    # itself fails, they stay behind.
-    with psycopg2.connect(PG_DSN) as conn:
-        with conn.cursor() as cur:
-            insert_to_available_games(cur, game_name)
+    engine = create_engine(PG_DSN)
+    try:
+        # Creates the vector tables if they don't exist yet.
+        store = PGVector(
+            embeddings=embeddings, collection_name="chunks", connection=engine)
 
-            PGVector.from_documents(
-                documents=chunks,
-                embedding=embeddings,
-                collection_name="chunks",
-                connection=PG_DSN
-            )
+        # The game and its chunks are stored in one transaction: both or neither.
+        # PGVector commits its own sessions, so bind them to savepoints inside it.
+        with engine.begin() as conn:
+            store.session_maker = sessionmaker(
+                bind=conn, join_transaction_mode="create_savepoint")
+            store.add_documents(chunks)
+            with conn.connection.cursor() as cur:
+                insert_to_available_games(cur, game_name)
+    finally:
+        engine.dispose()
 
     logger.info("Inserted %s by %s in the database", game_name, creator)
 
@@ -124,6 +129,13 @@ def document_exists_sql(doc_name: str) -> bool:
     """Whether the game already has chunks, under this name in any letter case."""
     conn = psycopg2.connect(PG_DSN)
     cur = conn.cursor()
+
+    # The table only exists once the first game has been imported.
+    cur.execute("SELECT to_regclass('langchain_pg_embedding');")
+    if cur.fetchone()[0] is None:
+        cur.close()
+        conn.close()
+        return False
 
     cur.execute("""
         SELECT 1 FROM langchain_pg_embedding

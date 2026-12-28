@@ -44,6 +44,7 @@ dependencies = [
     { name = "ragas" },
     { name = "requests" },
     { name = "sentence-transformers" },
+    { name = "sqlalchemy" },
     { name = "transformers" },
     { name = "uvicorn" },
 ]
@@ -74,6 +75,7 @@ requires-dist = [
     { name = "ragas", specifier = ">=0.4.4" },
     { name = "requests" },
     { name = "sentence-transformers" },
+    { name = "sqlalchemy", specifier = ">=2" },
     { name = "transformers" },
     { name = "uvicorn" },
 ]
