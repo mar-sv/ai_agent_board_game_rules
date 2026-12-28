@@ -3,6 +3,7 @@ import os
 import sys
 
 import pandas as pd
+import psycopg2
 from dotenv import load_dotenv
 from langgraph.graph import StateGraph, START, END
 from langchain_openai import ChatOpenAI
@@ -13,7 +14,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".
 from boardgame_agents.rag.db_utils import get_canonical_game_name
 from boardgame_agents.web_agent.web_crawler import query_google
 from boardgame_agents.web_agent.prompts_templates_web import get_rules_evaluation_message, BoardGameEvaluation
-from boardgame_agents.web_agent.db_insertion import process_and_insert_pdf, document_exists_sql
+from boardgame_agents.web_agent.db_insertion import PG_DSN, document_exists_sql, ensure_games_table, process_and_insert_pdf
 
 load_env = load_dotenv()
 
@@ -74,6 +75,10 @@ graph = graph_builder.compile()
 
 def import_game(listed_name: str) -> str | None:
     """Import the rules of one game. Returns why it was skipped, or None if imported."""
+    with psycopg2.connect(PG_DSN) as conn:
+        with conn.cursor() as cur:
+            ensure_games_table(cur)
+
     game_name = get_canonical_game_name(listed_name) or listed_name
 
     if document_exists_sql(game_name):

@@ -327,3 +327,16 @@ def test_game_that_already_has_chunks_is_skipped_in_any_letter_case(
 
     assert world.searched == []
     assert stored() == before
+
+
+def test_import_works_before_the_list_of_available_games_exists(
+    run_import, world, stored, execute
+):
+    execute("DROP TABLE available_games")
+    world.add("Azul")
+
+    run_import("Azul")
+
+    games, chunks = stored()
+    assert games == {"Azul"}
+    assert ("Azul", "How to play Azul") in chunks

@@ -74,8 +74,9 @@ def process_and_insert_pdf(pdf_path: str, game_name: str, creator: str):
 
     embeddings = HuggingFaceEmbeddings(model_name=EMBED_MODEL)
 
-    # The game is committed only once its chunks are stored, so a failure in
-    # either step leaves neither behind.
+    # The game is committed only after its chunks, so a game never becomes available
+    # without rules. The chunks are committed separately: if committing the game
+    # itself fails, they stay behind.
     with psycopg2.connect(PG_DSN) as conn:
         with conn.cursor() as cur:
             insert_to_available_games(cur, game_name)
