@@ -5,20 +5,24 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "datasets>=5.2.0",
     "fastapi",
     "langchain-classic",
     "langchain-huggingface",
     "langchain-openai",
     "langchain-postgres",
     "langgraph",
+    "mlflow>=3.19.0",
     "pandas",
     "pdfminer-six",
     "pdfplumber",
     "psycopg2-binary",
     "pydantic",
     "python-dotenv",
+    "ragas>=0.4.4",
     "requests",
     "sentence-transformers",
+    "transformers",
     "uvicorn",
 ]
 

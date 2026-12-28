@@ -3,15 +3,17 @@ from ragas import evaluate
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_core.documents import Document
 from datasets import Dataset
+import argparse
 import os
+import sys
+
+sys.path.append(os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "..")))
 from boardgame_agents.evaluation.generate_eval_data import generate_testset
 from boardgame_agents.rag.rag_helpers import get_reranked_retriever
 from langchain_openai import ChatOpenAI
 from ragas.testset import Testset  # just for type hint / clarity
-import sys
 import mlflow
-
-sys.path.append("C:/Github/ai_agent_board_game_rules")
 
 
 EMBED_MODEL = os.getenv(
@@ -55,7 +57,7 @@ def build_eval_dataset_from_testset(testset: "Testset"):
     return Dataset.from_list(rows)
 
 
-def evaluate_rag(outpath):
+def evaluate_rag(outpath=None):
     eval_ds = build_eval_dataset_from_testset(generate_testset())
 
     results = evaluate(
@@ -77,4 +79,8 @@ def evaluate_rag(outpath):
 
 
 if __name__ == "__main__":
-    evaluate_rag()
+    parser = argparse.ArgumentParser(
+        description="Evaluate retrieval on a generated test set.")
+    parser.add_argument(
+        "outpath", nargs="?", help="CSV file to write the scores to")
+    evaluate_rag(parser.parse_args().outpath)
