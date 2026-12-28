@@ -1,5 +1,5 @@
+import logging
 import os
-from pathlib import Path
 import uuid
 import hashlib
 import re
@@ -13,10 +13,18 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_core.documents import Document
 import psycopg2
+from psycopg2.extras import register_uuid
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
 from pdfminer.high_level import extract_pages
 from pdfminer.layout import LTTextContainer
 
 load_env = load_dotenv()
+
+logger = logging.getLogger(__name__)
+
+# Lets psycopg2 pass uuid.UUID values as query parameters.
+register_uuid()
 
 
 PG_DSN = os.getenv("DB_DSN", "")
@@ -56,26 +64,36 @@ def extract_pages_with_numbers(pdf_path, doc_name, creator):
     return docs
 
 
-def process_and_insert_pdf(pdf_path: str, creator: str):
-    doc_name = Path(pdf_path).stem
-
-    pages = extract_pages_with_numbers(pdf_path, doc_name, creator)
+def process_and_insert_pdf(pdf_path: str, game_name: str, creator: str):
+    """Store the PDF as the rules of `game_name`, which must be the canonical name."""
+    pages = extract_pages_with_numbers(pdf_path, game_name, creator)
 
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=800, chunk_overlap=150)
     chunks = splitter.split_documents(pages)
+    if not chunks:
+        raise ValueError(f"No text to store in {pdf_path}")
 
     embeddings = HuggingFaceEmbeddings(model_name=EMBED_MODEL)
 
-    vs = PGVector.from_documents(
-        documents=chunks,
-        embedding=embeddings,
-        collection_name="chunks",
-        connection=PG_DSN
-    )
-    insert_to_available_games(doc_name)
+    engine = create_engine(PG_DSN)
+    try:
+        # Creates the vector tables if they don't exist yet.
+        store = PGVector(
+            embeddings=embeddings, collection_name="chunks", connection=engine)
 
-    print(f"Inserted {doc_name} by {creator} in the database")
+        # The game and its chunks are stored in one transaction: both or neither.
+        # PGVector commits its own sessions, so bind them to savepoints inside it.
+        with engine.begin() as conn:
+            store.session_maker = sessionmaker(
+                bind=conn, join_transaction_mode="create_savepoint")
+            store.add_documents(chunks)
+            with conn.connection.cursor() as cur:
+                insert_to_available_games(cur, game_name)
+    finally:
+        engine.dispose()
+
+    logger.info("Inserted %s by %s in the database", game_name, creator)
 
 
 def ensure_games_table(cur, table_name: str = "available_games"):
@@ -88,6 +106,7 @@ def ensure_games_table(cur, table_name: str = "available_games"):
 
 
 def insert_to_available_games(
+    cur,
     game_name: str,
     game_id: uuid.UUID | None = None,
     table_name: str = "available_games",
@@ -95,26 +114,32 @@ def insert_to_available_games(
     if game_id is None:
         game_id = uuid.uuid4()
 
-    with psycopg2.connect(PG_DSN) as conn:
-        with conn.cursor() as cur:
-            ensure_games_table(cur, table_name)
+    ensure_games_table(cur, table_name)
 
-            cur.execute(f"""
-                INSERT INTO {table_name} (id, game_name)
-                VALUES (%s, %s)
-                ON CONFLICT (game_name) DO NOTHING;
-            """, (game_id, game_name))
+    cur.execute(f"""
+        INSERT INTO {table_name} (id, game_name)
+        VALUES (%s, %s)
+        ON CONFLICT (game_name) DO NOTHING;
+    """, (game_id, game_name))
 
     return game_id
 
 
 def document_exists_sql(doc_name: str) -> bool:
+    """Whether the game already has chunks, under this name in any letter case."""
     conn = psycopg2.connect(PG_DSN)
     cur = conn.cursor()
 
+    # The table only exists once the first game has been imported.
+    cur.execute("SELECT to_regclass('langchain_pg_embedding');")
+    if cur.fetchone()[0] is None:
+        cur.close()
+        conn.close()
+        return False
+
     cur.execute("""
         SELECT 1 FROM langchain_pg_embedding
-        WHERE cmetadata->>'document_name' = %s
+        WHERE lower(cmetadata->>'document_name') = lower(%s)
         LIMIT 1;
     """, (doc_name,))
 
@@ -144,5 +169,5 @@ if __name__ == "__main__":
     wipe_langchain_pg()
 
     # pdf_path = r"C:\Github\ai_agent_board_game_rules\pdfs\Terraforming Mars.pdf"
-    # process_and_insert_pdf(pdf_path, creator="test")
+    # process_and_insert_pdf(pdf_path, game_name="Terraforming Mars", creator="test")
     # main(paths)

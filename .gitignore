@@ -1,3 +1,4 @@
 .env
 *.pdf
 *.pyc
+uv.lock
