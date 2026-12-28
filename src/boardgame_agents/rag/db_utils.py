@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 import uuid
 import json
 import psycopg2
+import psycopg2.errors
 from psycopg2.extras import Json, register_uuid
 
 load_dotenv()
@@ -56,11 +57,16 @@ def get_game_and_chat_history(session_id, table_name: str = "chat_history"):
 
     with psycopg2.connect(PG_DSN) as conn:
         with conn.cursor() as cur:
-            cur.execute(f"""
-                SELECT game_name, chat_history
-                FROM {table_name}
-                WHERE session_id = %s;
-            """, (session_id,))
+            try:
+                cur.execute(f"""
+                    SELECT game_name, chat_history
+                    FROM {table_name}
+                    WHERE session_id = %s;
+                """, (session_id,))
+            except psycopg2.errors.UndefinedTable:
+                # The table is created when the first game is added to a session.
+                conn.rollback()
+                return None
 
             row = cur.fetchone()
 

@@ -23,18 +23,34 @@ def extend_chathistory(chat_history, user_input, llm_answer):
     return chat_history
 
 
-def get_retriever(k: int = 5, metadata_filter: dict | None = None):
+def load_vectorstore() -> PGVector:
+    """Load the embedding model and connect it to the rule chunks. Slow: share the result."""
     PG_DSN = os.getenv("DB_DSN")
-    print(PG_DSN)
     EMBED_MODEL = os.getenv("EMBED_MODEL", "all-MiniLM-L6-v2")
 
     embeddings = HuggingFaceEmbeddings(model_name=EMBED_MODEL)
 
-    vectorstore = PGVector(
+    return PGVector(
         connection=PG_DSN,
         embeddings=embeddings,
         collection_name="chunks",
+        # The connection pool is long-lived, so replace connections the database dropped.
+        engine_args={"pool_pre_ping": True},
     )
+
+
+def load_reranker_model() -> CrossEncoder:
+    """Load the reranker model. Slow: share the result."""
+    return CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+
+
+def get_retriever(
+    k: int = 5,
+    metadata_filter: dict | None = None,
+    vectorstore: PGVector | None = None,
+):
+    if vectorstore is None:
+        vectorstore = load_vectorstore()
 
     search_kwargs = {"k": k}
     if metadata_filter:
@@ -49,14 +65,13 @@ class Reranker(Runnable):
     def __init__(
         self,
         retriever: Runnable,
-        model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2",
+        model: CrossEncoder,
         top_k: int = 5,
     ):
 
         self.retriever = retriever
         self.top_k = top_k
-        self.model_name = model_name
-        self.model = CrossEncoder(model_name)
+        self.model = model
 
     def invoke(self, query: str, config=None) -> List[Document]:
         docs: List[Document] = self.retriever.invoke(query, config=config)
@@ -74,9 +89,15 @@ def get_reranked_retriever(
     initial_k: int = 5,
     final_k: int = 2,
     metadata_filter: dict | None = None,
+    vectorstore: PGVector | None = None,
+    reranker_model: CrossEncoder | None = None,
 ) -> Reranker:
-    base = get_retriever(k=initial_k, metadata_filter=metadata_filter)
-    return Reranker(base, top_k=final_k)
+    """Build a retriever. Models that aren't passed in are loaded for this retriever only."""
+    base = get_retriever(
+        k=initial_k, metadata_filter=metadata_filter, vectorstore=vectorstore)
+    if reranker_model is None:
+        reranker_model = load_reranker_model()
+    return Reranker(base, reranker_model, top_k=final_k)
 
 
 def get_llm_model(temperature=0):
