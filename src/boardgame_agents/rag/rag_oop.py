@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 from typing import Dict, List, Any
+from uuid import UUID
 
 from langchain_classic.chains.combine_documents import create_stuff_documents_chain
 from langchain_core.prompts import PromptTemplate
@@ -11,7 +12,7 @@ from boardgame_agents.rag.prompt_templates_rag import (
     get_qa_message,
 )
 from boardgame_agents.rag.rag_helpers import extend_chathistory, get_reranked_retriever, get_llm_model
-from boardgame_agents.rag.db_utils import insert_game_to_db, get_game_and_chat_history
+from boardgame_agents.rag.db_utils import get_canonical_game_name, insert_game_to_db, get_game_and_chat_history
 
 # ---------- Pydantic models ----------
 
@@ -25,13 +26,24 @@ class ChatResponse(BaseModel):
     answer: str
 
 
+class UnknownGameError(Exception):
+    """The requested game is not an available game."""
+
+
+class UnknownSessionError(Exception):
+    """No game has been added to the session yet."""
+
+
 class RAGService:
     def __init__(self) -> None:
         self.llm = get_llm_model()
         self.retriever = get_reranked_retriever()
 
-    def init_session_to_database(self, game_name, session_id):
-        insert_game_to_db(game_name, session_id, chat_history={})
+    def init_session_to_database(self, game_name: str, session_id: UUID) -> None:
+        canonical_name = get_canonical_game_name(game_name)
+        if canonical_name is None:
+            raise UnknownGameError(game_name)
+        insert_game_to_db(canonical_name, session_id, chat_history={})
 
     def add_game_to_context(self, game_name: str):
         context_q_prompt = get_history_aware_message()
@@ -68,9 +80,12 @@ class RAGService:
         # change later to insert to db
         self.chat_histories[user_id] = history
 
-    def chat(self, user_input: str, session_id: str) -> str:
+    def chat(self, user_input: str, session_id: UUID) -> str:
 
-        game_name, chat_history = get_game_and_chat_history(session_id)
+        session = get_game_and_chat_history(session_id)
+        if session is None:
+            raise UnknownSessionError(session_id)
+        game_name, chat_history = session
 
         self.add_game_to_context(game_name)
 

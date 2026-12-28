@@ -7,10 +7,13 @@ from dotenv import load_dotenv
 import uuid
 import json
 import psycopg2
-from psycopg2.extras import Json
+from psycopg2.extras import Json, register_uuid
 
 load_dotenv()
 PG_DSN = os.getenv("DB_DSN", "")
+
+# Lets psycopg2 pass uuid.UUID values as query parameters.
+register_uuid()
 
 
 def ensure_table(cur, table_name: str = "chat_history"):
@@ -172,3 +175,16 @@ def search_available_games(query: str, limit: int = 20) -> List[Dict[str, str]]:
             rows = cur.fetchall()
 
     return [{"title": row[0]} for row in rows]
+
+
+def get_canonical_game_name(name: str) -> str | None:
+    """Canonical name of the available game spelled `name` in any letter case, or None."""
+    with psycopg2.connect(PG_DSN) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT game_name FROM available_games WHERE lower(game_name) = lower(%s);",
+                (name,),
+            )
+            row = cur.fetchone()
+
+    return row[0] if row else None
