@@ -3,10 +3,27 @@ name = "ai-agent-board-game-rules"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = ">=3.9"
-dependencies = []
-
-[tool.uv.workspace]
-members = [
-    "myproject",
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "langchain-classic",
+    "langchain-huggingface",
+    "langchain-openai",
+    "langchain-postgres",
+    "psycopg2-binary",
+    "pydantic",
+    "python-dotenv",
+    "sentence-transformers",
+    "uvicorn",
 ]
+
+[dependency-groups]
+dev = [
+    "httpx",
+    "pytest",
+    "testcontainers",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
