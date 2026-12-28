@@ -3,6 +3,7 @@ from typing import List
 
 import psycopg2
 import psycopg2.extras
+from dotenv import load_dotenv
 
 from langchain_core.documents import Document
 from langchain_huggingface import HuggingFaceEmbeddings
@@ -15,6 +16,8 @@ from ragas.testset.transforms.splitters import HeadlineSplitter
 
 from ragas.llms import llm_factory
 
+
+load_dotenv()
 
 PG_DSN = os.getenv("DB_DSN")
 EMBED_MODEL = os.getenv(
@@ -80,7 +83,7 @@ def generate_testset():
         transforms=transforms,
         #   raise_exceptions=False,
     )
-    return testset.to_dataset()
+    return testset.to_hf_dataset()
 
 
 if __name__ == "__main__":

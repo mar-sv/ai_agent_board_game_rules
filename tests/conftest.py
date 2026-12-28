@@ -6,6 +6,7 @@ uses the `database` fixture gets a fresh copy of that data at the same DSN.
 import io
 import os
 import tarfile
+import threading
 from pathlib import Path
 
 import psycopg2
@@ -16,6 +17,7 @@ from testcontainers.community.postgres import PostgresContainer
 from fakes import FakeEmbeddings, FakeReranker, RecordingChatModel
 
 BACKUP = Path(__file__).parents[1] / "backup.sql"
+APP_DIR = str(Path(__file__).parents[1] / "src" / "boardgame_agents")
 SEED_DB = "seed"
 TEST_DB = "boardgames"
 
@@ -111,15 +113,81 @@ def execute(database):
 
 
 @pytest.fixture
-def llm(monkeypatch):
+def model_loads():
+    """The local models constructed so far, by kind and in order."""
+    return []
+
+
+@pytest.fixture
+def llm(monkeypatch, model_loads):
     """Replace the external models with fakes; returns the LLM, which records its calls."""
     from boardgame_agents.rag import rag_helpers
 
+    def load_embeddings(**kwargs):
+        model_loads.append("embedding")
+        return FakeEmbeddings(**kwargs)
+
+    def load_reranker(model_name):
+        model_loads.append("reranker")
+        return FakeReranker(model_name)
+
     fake = RecordingChatModel()
     monkeypatch.setattr(rag_helpers, "ChatOpenAI", lambda **kwargs: fake)
-    monkeypatch.setattr(rag_helpers, "HuggingFaceEmbeddings", FakeEmbeddings)
-    monkeypatch.setattr(rag_helpers, "CrossEncoder", FakeReranker)
+    monkeypatch.setattr(rag_helpers, "HuggingFaceEmbeddings", load_embeddings)
+    monkeypatch.setattr(rag_helpers, "CrossEncoder", load_reranker)
     return fake
+
+
+@pytest.fixture
+def interleave():
+    """Overlap requests without relying on timing.
+
+    `interleave(request, other)` runs `request` and pauses it before each distinct
+    line of application code it executes, running `other` to completion every time.
+    So whatever `request` leaves on shared objects between any two lines is exposed
+    to `other`, and the other way round. Returns `request`'s result.
+
+    List this fixture before `client`: only threads started after it can be paused.
+    """
+    other = None
+    paused_thread = None
+    seen = set()
+    failures = []
+
+    def trace(frame, event, arg):
+        nonlocal paused_thread
+        if other is None or not frame.f_code.co_filename.startswith(APP_DIR):
+            return None
+        if paused_thread is None:  # `other` only ever runs once `request` is paused
+            paused_thread = threading.get_ident()
+        if threading.get_ident() != paused_thread:
+            return None
+
+        line = (frame.f_code.co_filename, frame.f_lineno)
+        if event == "line" and line not in seen:
+            seen.add(line)
+            try:
+                other()
+            except BaseException as e:  # raising here would only disable the trace
+                failures.append(e)
+        return trace
+
+    def run(request, other_request):
+        nonlocal other
+        other = other_request
+        try:
+            result = request()
+        finally:
+            other = None
+        if failures:
+            raise failures[0]
+        assert seen, "the request was never paused"
+        return result
+
+    previous = threading.gettrace()
+    threading.settrace(trace)
+    yield run
+    threading.settrace(previous)
 
 
 @pytest.fixture
