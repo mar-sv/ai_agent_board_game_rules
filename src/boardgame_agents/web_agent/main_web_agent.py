@@ -7,6 +7,7 @@ import psycopg2
 from dotenv import load_dotenv
 from langgraph.graph import StateGraph, START, END
 from langchain_openai import ChatOpenAI
+from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from typing_extensions import TypedDict
 
 # Lets this file run as a script: `python src/boardgame_agents/web_agent/main_web_agent.py`.
@@ -104,6 +105,24 @@ def import_game(listed_name: str) -> str | None:
     return None
 
 
+def describe_error(error: Exception) -> str:
+    """Why a game failed, without anything that could reveal the connection string.
+
+    Errors raised by the Postgres server have a SQLSTATE code. Other database errors
+    come from parsing DB_DSN or connecting with it, and can quote parts of it.
+    """
+    cause = error
+    while cause is not None:
+        db_error = cause.orig if isinstance(cause, DBAPIError) else cause
+        if (isinstance(db_error, (psycopg2.Error, SQLAlchemyError))
+                and not getattr(db_error, "pgcode", None)):
+            return f"{type(db_error).__name__}: database connection failed, check DB_DSN"
+        cause = cause.__cause__ or cause.__context__
+
+    # Database errors can carry whole embeddings, so keep only the start.
+    return f"{type(error).__name__}: {error!s:.500}"
+
+
 def run_web_agent(csv_name, board_game_name_column):
     """Import the rules of every listed game. A game that fails doesn't stop the others."""
     game_names = pd.read_csv(csv_name)[board_game_name_column].to_list()
@@ -112,8 +131,7 @@ def run_web_agent(csv_name, board_game_name_column):
             if skip_reason := import_game(game_name):
                 logger.info("Skipping %s: %s", game_name, skip_reason)
         except Exception as e:
-            # Database errors can carry whole embeddings, so keep only the start.
-            logger.error("Skipping %s: %s: %.500s", game_name, type(e).__name__, e)
+            logger.error("Skipping %s: %s", game_name, describe_error(e))
 
 
 if __name__ == "__main__":

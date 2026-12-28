@@ -340,3 +340,56 @@ def test_import_works_before_the_list_of_available_games_exists(
     games, chunks = stored()
     assert games == {"Azul"}
     assert ("Azul", "How to play Azul") in chunks
+
+
+def test_import_works_on_an_empty_database(run_import, world, stored, execute):
+    execute("DROP TABLE available_games, langchain_pg_embedding, langchain_pg_collection")
+    execute("DROP EXTENSION vector CASCADE")
+    world.add("Azul")
+    world.add("Root")
+
+    run_import("Azul", "Root")
+
+    assert stored() == ({"Azul", "Root"},
+                        [("Azul", "How to play Azul"), ("Root", "How to play Root")])
+
+
+def test_game_that_fails_to_commit_leaves_nothing_behind_and_can_be_imported_again(
+    run_import, world, stored, caplog, execute
+):
+    games, chunks = stored()
+    # Deferred, so it fails when the game is committed rather than when it is inserted.
+    execute("""
+        CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN RAISE EXCEPTION 'commit refused'; END $$;
+        CREATE CONSTRAINT TRIGGER refuse_commit AFTER INSERT ON available_games
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse();
+    """)
+    world.add("Azul")
+
+    run_import("Azul")
+
+    assert stored() == (games, chunks)
+    assert_skipped(caplog, "Azul", "commit refused")
+
+    execute("DROP TRIGGER refuse_commit ON available_games")
+    run_import("Azul")
+
+    assert stored() == (games | {"Azul"}, sorted(chunks + [("Azul", "How to play Azul")]))
+
+
+@pytest.mark.parametrize("dsn", [
+    pytest.param("postgres+psycopg2://admin:s3cret@localhost/games", id="unsupported scheme"),
+    pytest.param("postgresql://admin:s3cret/x@localhost/games", id="unescaped password"),
+])
+def test_connection_string_is_not_logged_when_the_database_rejects_it(
+    run_import, world, caplog, monkeypatch, dsn
+):
+    from boardgame_agents.web_agent import main_web_agent
+
+    monkeypatch.setattr(main_web_agent, "PG_DSN", dsn)
+
+    run_import("Azul")
+
+    assert "s3cret" not in caplog.text
+    assert_skipped(caplog, "Azul", "DB_DSN")
