@@ -59,6 +59,11 @@ def get_rules_evaluation_message(
 
 
 class BoardGameEvaluation(BaseModel):
-    rules: bool = Field("Evaluation whether the pdf is the board game or not")
+    # Strict: only a real boolean counts as a verdict, not "yes" or 1.
+    rules: bool = Field(
+        strict=True,
+        description="True only if the PDF text clearly contains the official rules of the target game. "
+        "False if it does not, or if it is unclear.")
     creator: str = Field(
-        "Determine who is the creator of the board game, if it is a rule book")
+        description="The creator of the board game. Empty if the PDF text is not a rule book "
+        "or does not name the creator.")

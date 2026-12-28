@@ -96,6 +96,21 @@ def query(database):
 
 
 @pytest.fixture
+def execute(database):
+    """Run a SQL statement that changes the test database."""
+
+    def run(sql):
+        conn = psycopg2.connect(database)
+        try:
+            with conn, conn.cursor() as cur:
+                cur.execute(sql)
+        finally:
+            conn.close()
+
+    return run
+
+
+@pytest.fixture
 def llm(monkeypatch):
     """Replace the external models with fakes; returns the LLM, which records its calls."""
     from boardgame_agents.rag import rag_helpers

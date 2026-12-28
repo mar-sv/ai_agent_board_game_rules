@@ -23,10 +23,14 @@ def query_google(search_term, postfix="board game rules pdf"):
         "num": 5,
     }
 
+    # The request URL holds the API key and is part of requests' error messages,
+    # so those must not reach the logs.
     try:
-        r = requests.get(base_url, params=params)
-    except Exception as e:
-        raise (f"{e}")
+        r = requests.get(base_url, params=params, timeout=15)
+    except requests.RequestException as e:
+        raise RuntimeError(f"Google search failed: {type(e).__name__}") from None
+    if not r.ok:
+        raise RuntimeError(f"Google search failed: HTTP {r.status_code}")
 
     results = r.json().get("items", [])
 
@@ -43,15 +47,11 @@ def save_pdf(url, search_term, save_dir="pdfs"):
 
     if url.lower().endswith(".pdf"):
         filename = save_dir.joinpath(f"{search_term}.pdf")
-        try:
-            r = requests.get(url, timeout=15)
-            r.raise_for_status()
-            with open(filename, "wb") as f:
-                f.write(r.content)
-            return extract_text_from_pdf(filename)
-            # print(f"Downloaded {filename}")
-        except Exception as e:
-            print(f"Failed: {url} ({e})")
+        r = requests.get(url, timeout=15)
+        r.raise_for_status()
+        with open(filename, "wb") as f:
+            f.write(r.content)
+        return extract_text_from_pdf(filename)
 
 
 # def extract_text_from_pdf(pdf_path, max_tokens=5000):
